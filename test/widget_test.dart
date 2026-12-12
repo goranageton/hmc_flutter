@@ -135,5 +135,9 @@ void main() {
     // Emergency stop helper routes player to E-stop pedestal
     game.requestEmergencyStopAction();
     expect(game.tapMoveTarget, const Offset(357, 244));
+
+    // Conveyor belt runs 75% slower (0.25x speed = 4x spawn interval)
+    expect(beltSpeedMultiplier, 0.25);
+    expect(game.spawnTimer, closeTo(9.6, 0.01));
   });
 }

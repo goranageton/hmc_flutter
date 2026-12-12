@@ -11,7 +11,7 @@ En medicinteknisk enhet som anländer på bandet och passerar rekond, packning o
 _Avoid_: Produkt, pryl, item, object
 
 **Bandet**:
-Det inkommande transportbandet med 5 platser där nya hjälpmedel rullar in; fullt band i 10 sekunder ger tidsstraff.
+Det inkommande transportbandet med 5 platser som rullar i lugnt tempo (25 % av ursprungsfarten, dvs. 75 % saktare inmatning och rullning); fullt band i 10 sekunder ger tidsstraff.
 _Avoid_: Rullband, conveyor, kö
 
 **Nödstopp**:

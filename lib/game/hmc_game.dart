@@ -49,6 +49,7 @@ const double breakClockMultiplier = 4.5;
 const double playerRadius = 15.0;
 const double playerSpeed = 248.0;
 const double pickupRange = 96.0;
+const double beltSpeedMultiplier = 0.25; // 75% slower conveyor speed & spawn rate
 
 const double rekondDuration = 1.9;
 const double packingDuration = 2.1;
@@ -466,7 +467,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
     beltEmergencyStopped = false;
     beltPauseElapsed = 0;
     beltPauseWarnSecond = 0;
-    spawnTimer = shiftMode == ShiftMode.quick3Min ? 2.4 : 3.2;
+    spawnTimer =
+        (shiftMode == ShiftMode.quick3Min ? 2.4 : 3.2) / beltSpeedMultiplier;
     nextItemId = 1;
     stations = _createStations();
     items = [];
@@ -1339,7 +1341,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
     worldClock += safeDt;
 
     if (phase == GamePhase.titleMenu) {
-      beltScroll = (beltScroll + safeDt * 42) % 32;
+      beltScroll = (beltScroll + safeDt * 42 * beltSpeedMultiplier) % 32;
       player.animTimer += safeDt;
       return;
     }
@@ -1746,7 +1748,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
         const Color(0xFFFDE047),
       );
     } else {
-      spawnTimer = max(spawnTimer, 1.4);
+      spawnTimer = max(spawnTimer, 1.4 / beltSpeedMultiplier);
       player.scaleX = 0.92;
       player.scaleY = 1.1;
       _spawnBurst(cx, cy, const Color(0xFF34D399), 14, 95);
@@ -1785,7 +1787,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
   double _getCurrentSpawnInterval() {
     final base = shiftMode == ShiftMode.quick3Min ? 4.1 : 5.2;
     final floor = shiftMode == ShiftMode.quick3Min ? 1.85 : 2.05;
-    return max(floor, base - completedItems * 0.16);
+    return max(floor, base - completedItems * 0.16) / beltSpeedMultiplier;
   }
 
   int _getTempoLevel() => min(10, 1 + (completedItems ~/ 3));
@@ -2451,7 +2453,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
     if (beltEmergencyStopped) return;
 
     if (!beltPaused) {
-      beltScroll = (beltScroll + dt * 52) % 32;
+      beltScroll = (beltScroll + dt * 52 * beltSpeedMultiplier) % 32;
       _advanceBeltItems();
       spawnTimer -= dt;
 
@@ -2858,8 +2860,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
       if (it.locationKind == DeviceLocationKind.belt && it.beltSlot != null) {
         final target = beltSlots[it.beltSlot!];
-        it.x += (target.dx - it.x) * min(1.0, dt * 7);
-        it.y += (target.dy - it.y) * min(1.0, dt * 7);
+        it.x += (target.dx - it.x) * min(1.0, dt * 7 * beltSpeedMultiplier);
+        it.y += (target.dy - it.y) * min(1.0, dt * 7 * beltSpeedMultiplier);
       } else if (it.locationKind == DeviceLocationKind.carried) {
         it.x = player.x;
         it.y = player.y - 48;

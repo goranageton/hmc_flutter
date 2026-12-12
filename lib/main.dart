@@ -53,6 +53,7 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
   late final HmcGame _game;
   late final bool _isMobile;
   late bool _showFullGamepad;
+  bool _hideTouchForGamepad = false;
 
   @override
   void initState() {
@@ -63,6 +64,23 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
             defaultTargetPlatform == TargetPlatform.iOS);
     // Mobile starts in clean Smart Touch + 2 tactile helper buttons; gamepad icon toggles full joystick + ARBETA
     _showFullGamepad = false;
+    _game.gamepadActiveNotifier.addListener(_onGamepadActiveChanged);
+  }
+
+  void _onGamepadActiveChanged() {
+    if (!mounted) return;
+    if (_game.gamepadActiveNotifier.value) {
+      setState(() {
+        _hideTouchForGamepad = true;
+        _showFullGamepad = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _game.gamepadActiveNotifier.removeListener(_onGamepadActiveChanged);
+    super.dispose();
   }
 
   @override
@@ -88,9 +106,10 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Mobile tactile helper buttons (always on Android/iOS; full joystick toggled via gamepad icon)
+                  // Mobile tactile helper buttons (auto-hidden when physical gamepad is active; restored via gamepad icon)
                   if (isPlaying &&
                       !hasModal &&
+                      !_hideTouchForGamepad &&
                       (_isMobile || _showFullGamepad))
                     MobileControlsOverlay(
                       game: _game,
@@ -117,9 +136,14 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
                               isMobile: _isMobile,
                               onToggleSfx: _game.toggleSfx,
                               onToggleMusic: _game.toggleMusic,
-                              onToggleTouchControls: () => setState(
-                                () => _showFullGamepad = !_showFullGamepad,
-                              ),
+                              onToggleTouchControls: () => setState(() {
+                                if (_hideTouchForGamepad) {
+                                  _hideTouchForGamepad = false;
+                                  _showFullGamepad = false;
+                                } else {
+                                  _showFullGamepad = !_showFullGamepad;
+                                }
+                              }),
                               onPause: () => _game.setPaused(true),
                               onSkipBreak: _game.skipActiveBreak,
                               onAnswerPhone: _game.answerSupportPhone,
@@ -132,19 +156,35 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
 
                   // Support Telephone Overlay
                   if (isPlaying && hud.supportCall != null)
-                    SupportPhoneOverlay(
-                      call: hud.supportCall!,
-                      onSelectAnswer: _game.selectSupportAnswer,
+                    ValueListenableBuilder<int>(
+                      valueListenable: _game.menuFocusNotifier,
+                      builder: (context, focusIdx, _) {
+                        return SupportPhoneOverlay(
+                          call: hud.supportCall!,
+                          focusedIndex: _game.gamepadActiveNotifier.value
+                              ? focusIdx
+                              : null,
+                          onSelectAnswer: _game.selectSupportAnswer,
+                        );
+                      },
                     ),
 
                   // Leverantörsportal Overlay
                   if (isPlaying &&
                       hud.portalPrompt != null &&
                       hud.supportCall == null)
-                    PortalTerminalOverlay(
-                      portal: hud.portalPrompt!,
-                      onSelectName: _game.selectPortalOption,
-                      onClose: _game.closePortal,
+                    ValueListenableBuilder<int>(
+                      valueListenable: _game.menuFocusNotifier,
+                      builder: (context, focusIdx, _) {
+                        return PortalTerminalOverlay(
+                          portal: hud.portalPrompt!,
+                          focusedIndex: _game.gamepadActiveNotifier.value
+                              ? focusIdx
+                              : null,
+                          onSelectName: _game.selectPortalOption,
+                          onClose: _game.closePortal,
+                        );
+                      },
                     ),
 
                   // Mellanlager Shelf Overlay (Non-Pausing)
@@ -152,10 +192,18 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
                       hud.shelfOpen &&
                       hud.portalPrompt == null &&
                       hud.supportCall == null)
-                    ShelfStorageOverlay(
-                      items: hud.shelfItems,
-                      onTakeItem: _game.takeItemFromShelf,
-                      onClose: _game.closeShelfStorage,
+                    ValueListenableBuilder<int>(
+                      valueListenable: _game.menuFocusNotifier,
+                      builder: (context, focusIdx, _) {
+                        return ShelfStorageOverlay(
+                          items: hud.shelfItems,
+                          focusedIndex: _game.gamepadActiveNotifier.value
+                              ? focusIdx
+                              : null,
+                          onTakeItem: _game.takeItemFromShelf,
+                          onClose: _game.closeShelfStorage,
+                        );
+                      },
                     ),
 
                   // Title Overlay
@@ -194,14 +242,23 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
                         return ValueListenableBuilder<bool>(
                           valueListenable: _game.musicEnabledNotifier,
                           builder: (context, musicOn, _) {
-                            return PauseOverlay(
-                              sfxEnabled: sfxOn,
-                              musicEnabled: musicOn,
-                              onResume: () => _game.setPaused(false),
-                              onRestart: _game.startNewGame,
-                              onReturnTitle: _game.returnToTitle,
-                              onToggleSfx: _game.toggleSfx,
-                              onToggleMusic: _game.toggleMusic,
+                            return ValueListenableBuilder<int>(
+                              valueListenable: _game.menuFocusNotifier,
+                              builder: (context, focusIdx, _) {
+                                return PauseOverlay(
+                                  sfxEnabled: sfxOn,
+                                  musicEnabled: musicOn,
+                                  focusedIndex:
+                                      _game.gamepadActiveNotifier.value
+                                          ? focusIdx
+                                          : null,
+                                  onResume: () => _game.setPaused(false),
+                                  onRestart: _game.startNewGame,
+                                  onReturnTitle: _game.returnToTitle,
+                                  onToggleSfx: _game.toggleSfx,
+                                  onToggleMusic: _game.toggleMusic,
+                                );
+                              },
                             );
                           },
                         );
@@ -213,12 +270,20 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
                     ValueListenableBuilder<List<HighScoreEntry>>(
                       valueListenable: _game.highScoresNotifier,
                       builder: (context, scores, _) {
-                        return GameOverOverlay(
-                          summary: hud,
-                          highScores: scores,
-                          onSaveScore: _game.saveHighScore,
-                          onPlayAgain: _game.startNewGame,
-                          onReturnTitle: _game.returnToTitle,
+                        return ValueListenableBuilder<int>(
+                          valueListenable: _game.menuFocusNotifier,
+                          builder: (context, focusIdx, _) {
+                            return GameOverOverlay(
+                              summary: hud,
+                              highScores: scores,
+                              focusedIndex: _game.gamepadActiveNotifier.value
+                                  ? focusIdx
+                                  : null,
+                              onSaveScore: _game.saveHighScore,
+                              onPlayAgain: _game.startNewGame,
+                              onReturnTitle: _game.returnToTitle,
+                            );
+                          },
                         );
                       },
                     ),

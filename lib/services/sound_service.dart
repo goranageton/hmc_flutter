@@ -89,17 +89,19 @@ class SoundService {
   }
 
   void _startBgmSafe() {
+    if (!_initialized) return;
     try {
       if (!FlameAudio.bgm.isPlaying) {
-        FlameAudio.bgm.play('bgm.wav', volume: 0.35);
+        FlameAudio.bgm.play('bgm.wav', volume: 0.35).then((_) {}, onError: (_) {});
       }
     } catch (_) {}
   }
 
   void _stopBgmSafe() {
+    if (!_initialized) return;
     try {
       if (FlameAudio.bgm.isPlaying) {
-        FlameAudio.bgm.stop();
+        FlameAudio.bgm.stop().then((_) {}, onError: (_) {});
       }
     } catch (_) {}
   }

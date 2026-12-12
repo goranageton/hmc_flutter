@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gamepads/gamepads.dart';
 import 'package:hmc_flutter/game/hmc_game.dart';
 import 'package:hmc_flutter/models/game_models.dart';
+import 'package:hmc_flutter/services/gamepad_service.dart';
 import 'package:hmc_flutter/services/highscore_service.dart';
 import 'package:hmc_flutter/widgets/game_hud.dart';
 import 'package:hmc_flutter/widgets/overlays.dart';
@@ -140,5 +142,49 @@ void main() {
     expect(beltSpeedMultiplier, 0.1625);
     expect(emptyBeltMaxWaitSeconds, 3.0);
     expect(game.spawnTimer, closeTo(14.77, 0.01));
+  });
+
+  test('8BitDo Zero gamepad maps buttons and controls menus and shortcuts', () {
+    expect(
+      GamepadService.mapNormalizedButton(GamepadButton.a),
+      HmcGamepadAction.workConfirm,
+    );
+    expect(
+      GamepadService.mapNormalizedButton(GamepadButton.b),
+      HmcGamepadAction.interactBack,
+    );
+    expect(
+      GamepadService.mapNormalizedButton(GamepadButton.leftBumper),
+      HmcGamepadAction.emergencyStop,
+    );
+    expect(
+      GamepadService.mapNormalizedButton(GamepadButton.rightBumper),
+      HmcGamepadAction.drinkCoffee,
+    );
+
+    final game = HmcGame();
+    expect(game.gamepadActiveNotifier.value, isFalse);
+
+    // Title menu: Select switches shift mode, Start begins the shift
+    game.handleGamepadAction(HmcGamepadAction.selectMode, isDown: true);
+    expect(game.gamepadActiveNotifier.value, isTrue);
+    expect(game.shiftMode, ShiftMode.quick3Min);
+    game.handleGamepadAction(HmcGamepadAction.startPause, isDown: true);
+    expect(game.phase, GamePhase.playing);
+
+    // In-game shortcuts: L -> Nödstopp, R -> Kaffe
+    game.handleGamepadAction(HmcGamepadAction.emergencyStop, isDown: true);
+    expect(game.tapMoveTarget, const Offset(357, 244));
+    game.handleGamepadAction(HmcGamepadAction.drinkCoffee, isDown: true);
+    expect(game.tapMoveTarget, coffeePotStandPos);
+
+    // Pause menu navigation with D-pad + B resume
+    game.handleGamepadAction(HmcGamepadAction.startPause, isDown: true);
+    expect(game.phase, GamePhase.paused);
+    expect(game.menuFocusNotifier.value, 0);
+    game.handleGamepadAction(HmcGamepadAction.dpadDown, isDown: true);
+    expect(game.menuFocusNotifier.value, 1);
+    game.handleGamepadAction(HmcGamepadAction.interactBack, isDown: true);
+    expect(game.phase, GamePhase.playing);
   });
 }

@@ -331,10 +331,10 @@ class TitleOverlay extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             const Text(
-              'Windows: WASD/Pilar · E Plocka · Mellanslag Arbeta · Esc Paus\nMobil: Tryck på spelplanen eller använd styrspak + PLOCKA/ARBETA',
+              'Windows: WASD/Pilar · E Plocka · Mellanslag Arbeta · Esc Paus\nMobil: Tryck på spelplanen eller använd styrspak + PLOCKA/ARBETA\n8BitDo / Handkontroll: D-pad Gå · B Plocka · A Arbeta · L Nödstopp · R Kaffe',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10.5,
                 color: Color(0xFFCBD5E1),
                 height: 1.4,
               ),
@@ -360,6 +360,7 @@ class PauseOverlay extends StatelessWidget {
     required this.onReturnTitle,
     required this.onToggleSfx,
     required this.onToggleMusic,
+    this.focusedIndex,
   });
 
   final bool sfxEnabled;
@@ -369,6 +370,14 @@ class PauseOverlay extends StatelessWidget {
   final VoidCallback onReturnTitle;
   final VoidCallback onToggleSfx;
   final VoidCallback onToggleMusic;
+  final int? focusedIndex;
+
+  BorderSide _focusSide(int index, Color normalColor) {
+    if (focusedIndex == index) {
+      return const BorderSide(color: Color(0xFFFDE047), width: 3);
+    }
+    return BorderSide(color: normalColor, width: 1.5);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -405,6 +414,7 @@ class PauseOverlay extends StatelessWidget {
                 backgroundColor: const Color(0xFF34D399),
                 foregroundColor: const Color(0xFF071324),
                 padding: const EdgeInsets.symmetric(vertical: 12),
+                side: _focusSide(0, const Color(0xFF34D399)),
                 textStyle: const TextStyle(
                   fontFamily: 'monospace',
                   fontWeight: FontWeight.w900,
@@ -421,6 +431,7 @@ class PauseOverlay extends StatelessWidget {
                 backgroundColor: const Color(0xFFFBBF24),
                 foregroundColor: const Color(0xFF071324),
                 padding: const EdgeInsets.symmetric(vertical: 12),
+                side: _focusSide(1, const Color(0xFFFBBF24)),
                 textStyle: const TextStyle(
                   fontFamily: 'monospace',
                   fontWeight: FontWeight.w900,
@@ -437,7 +448,7 @@ class PauseOverlay extends StatelessWidget {
                 foregroundColor: musicEnabled
                     ? const Color(0xFF7DD3FC)
                     : const Color(0xFF94A3B8),
-                side: const BorderSide(color: Color(0xFF3B669E)),
+                side: _focusSide(2, const Color(0xFF3B669E)),
               ),
             ),
             const SizedBox(height: 6),
@@ -452,7 +463,7 @@ class PauseOverlay extends StatelessWidget {
                 foregroundColor: sfxEnabled
                     ? const Color(0xFF6EE7B7)
                     : const Color(0xFF94A3B8),
-                side: const BorderSide(color: Color(0xFF3B669E)),
+                side: _focusSide(3, const Color(0xFF3B669E)),
               ),
             ),
             const SizedBox(height: 10),
@@ -462,7 +473,7 @@ class PauseOverlay extends StatelessWidget {
               label: const Text('Till startskärmen'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFFE2E8F0),
-                side: const BorderSide(color: Color(0xFF2A4A74)),
+                side: _focusSide(4, const Color(0xFF2A4A74)),
               ),
             ),
           ],
@@ -484,6 +495,7 @@ class GameOverOverlay extends StatefulWidget {
     required this.onSaveScore,
     required this.onPlayAgain,
     required this.onReturnTitle,
+    this.focusedIndex,
   });
 
   final HudSnapshot summary;
@@ -491,6 +503,7 @@ class GameOverOverlay extends StatefulWidget {
   final Future<void> Function(String name) onSaveScore;
   final VoidCallback onPlayAgain;
   final VoidCallback onReturnTitle;
+  final int? focusedIndex;
 
   @override
   State<GameOverOverlay> createState() => _GameOverOverlayState();
@@ -672,6 +685,9 @@ class _GameOverOverlayState extends State<GameOverOverlay> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFF59E0B),
                     foregroundColor: const Color(0xFF091322),
+                    side: widget.focusedIndex == 0
+                        ? const BorderSide(color: Color(0xFFFDE047), width: 3)
+                        : null,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
                       vertical: 12,
@@ -690,7 +706,9 @@ class _GameOverOverlayState extends State<GameOverOverlay> {
                   label: const Text('Startskärm'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
-                    side: const BorderSide(color: Color(0xFF2B4D7A)),
+                    side: widget.focusedIndex == 1
+                        ? const BorderSide(color: Color(0xFFFDE047), width: 3)
+                        : const BorderSide(color: Color(0xFF2B4D7A)),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 12,
@@ -716,11 +734,13 @@ class PortalTerminalOverlay extends StatelessWidget {
     required this.portal,
     required this.onSelectName,
     required this.onClose,
+    this.focusedIndex,
   });
 
   final PortalPromptState portal;
   final void Function(String name) onSelectName;
   final VoidCallback onClose;
+  final int? focusedIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -930,20 +950,25 @@ class PortalTerminalOverlay extends StatelessWidget {
                       final name = portal.options[idx];
                       final isWrong =
                           portal.errorFlash && portal.wrongChoice == name;
+                      final isFocused = focusedIndex == idx;
                       return ElevatedButton(
                         onPressed: () => onSelectName(name),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: isWrong
                               ? const Color(0x997F1D1D)
-                              : const Color(0xFF13335C),
+                              : isFocused
+                                  ? const Color(0xFF1D4E89)
+                                  : const Color(0xFF13335C),
                           foregroundColor: isWrong
                               ? const Color(0xFFFECACA)
                               : Colors.white,
                           side: BorderSide(
                             color: isWrong
                                 ? const Color(0xFFEF4444)
-                                : const Color(0xFF3B72B0),
-                            width: 2,
+                                : isFocused
+                                    ? const Color(0xFFFDE047)
+                                    : const Color(0xFF3B72B0),
+                            width: isFocused ? 3 : 2,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(4),
@@ -1006,11 +1031,13 @@ class ShelfStorageOverlay extends StatelessWidget {
     required this.items,
     required this.onTakeItem,
     required this.onClose,
+    this.focusedIndex,
   });
 
   final List<ShelfItemSummary> items;
   final void Function(int itemId) onTakeItem;
   final VoidCallback onClose;
+  final int? focusedIndex;
 
   (String, Color) _badgeFor(DeviceStage stage) {
     if (stage == DeviceStage.raw) {
@@ -1123,15 +1150,20 @@ class ShelfStorageOverlay extends StatelessWidget {
                     final item = items[idx];
                     final def = deviceMap[item.type]!;
                     final (badgeLabel, badgeColor) = _badgeFor(item.stage);
+                    final isFocused = focusedIndex == idx;
                     return InkWell(
                       onTap: () => onTakeItem(item.id),
                       child: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF102B4D),
+                          color: isFocused
+                              ? const Color(0xFF1B4478)
+                              : const Color(0xFF102B4D),
                           border: Border.all(
-                            color: const Color(0xFF2D5D96),
-                            width: 2,
+                            color: isFocused
+                                ? const Color(0xFFFDE047)
+                                : const Color(0xFF2D5D96),
+                            width: isFocused ? 3 : 2,
                           ),
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -1254,10 +1286,12 @@ class SupportPhoneOverlay extends StatelessWidget {
     super.key,
     required this.call,
     required this.onSelectAnswer,
+    this.focusedIndex,
   });
 
   final SupportCallState call;
   final void Function(String optionId) onSelectAnswer;
+  final int? focusedIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -1394,13 +1428,17 @@ class SupportPhoneOverlay extends StatelessWidget {
                       child: ElevatedButton(
                         onPressed: () => onSelectAnswer(call.options[i].id),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF123057),
+                          backgroundColor: focusedIndex == i
+                              ? const Color(0xFF1D4E89)
+                              : const Color(0xFF123057),
                           foregroundColor: const Color(0xFFF1F5F9),
                           padding: const EdgeInsets.all(12),
                           alignment: Alignment.centerLeft,
-                          side: const BorderSide(
-                            color: Color(0xFF3468A3),
-                            width: 2,
+                          side: BorderSide(
+                            color: focusedIndex == i
+                                ? const Color(0xFFFDE047)
+                                : const Color(0xFF3468A3),
+                            width: focusedIndex == i ? 3 : 2,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(4),

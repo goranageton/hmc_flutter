@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/game_models.dart';
+import '../services/gamepad_service.dart';
 import '../services/highscore_service.dart';
 import '../services/sound_service.dart';
 import 'technician_sprites.dart';
@@ -153,6 +154,9 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
   final Random _rng = Random();
   final SoundService _sound = SoundService.instance;
+  late final GamepadService _gamepad = GamepadService(
+    onAction: (action, isDown) => handleGamepadAction(action, isDown: isDown),
+  );
 
   final ValueNotifier<HudSnapshot> hudNotifier =
       ValueNotifier<HudSnapshot>(HudSnapshot.initial());
@@ -160,6 +164,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
       ValueNotifier<List<HighScoreEntry>>(HighScoreService.defaultScores);
   final ValueNotifier<bool> sfxEnabledNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> musicEnabledNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> gamepadActiveNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> menuFocusNotifier = ValueNotifier<int>(0);
 
   // Loaded HD Images & Generated 16-bit Technician Sprites
   ui.Image? workshopBgImg;
@@ -207,10 +213,14 @@ class HmcGame extends FlameGame with KeyboardEvents {
   double stepDustTimer = 0;
   double worldClock = 0;
 
-  // Input State (Keyboard + Mobile Virtual Controls + Smart Touch)
+  // Input State (Keyboard + Mobile Virtual Controls + Smart Touch + Gamepad)
   final Set<LogicalKeyboardKey> _keysHeld = {};
   double _virtualMoveX = 0;
   double _virtualMoveY = 0;
+  bool _gpLeft = false;
+  bool _gpRight = false;
+  bool _gpUp = false;
+  bool _gpDown = false;
   bool _spaceHeld = false;
   bool _touchWorkHeld = false;
   bool _spaceJustPressed = false;
@@ -319,8 +329,15 @@ class HmcGame extends FlameGame with KeyboardEvents {
     techSprites = await TechnicianSpriteSet.generate();
 
     world.add(_WorkshopRendererComponent(this));
+    _gamepad.start();
     _setupAttractScene();
     _emitHud(true);
+  }
+
+  @override
+  void onRemove() {
+    _gamepad.dispose();
+    super.onRemove();
   }
 
   // --- Public Controls for Flutter Overlays & Mobile Touch ---
@@ -527,12 +544,14 @@ class HmcGame extends FlameGame with KeyboardEvents {
     _keysHeld.clear();
     _virtualMoveX = 0;
     _virtualMoveY = 0;
+    _clearGamepadDirections();
     cancelTapMove();
     _spaceHeld = false;
     _touchWorkHeld = false;
     _spaceJustPressed = false;
     _interactJustPressed = false;
     if (paused) {
+      menuFocusNotifier.value = 0;
       _sound.stopMusic();
     } else {
       _sound.startMusic();
@@ -545,6 +564,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
     _keysHeld.clear();
     _virtualMoveX = 0;
     _virtualMoveY = 0;
+    _clearGamepadDirections();
+    menuFocusNotifier.value = 0;
     cancelTapMove();
     _spaceHeld = false;
     _touchWorkHeld = false;
@@ -982,6 +1003,10 @@ class HmcGame extends FlameGame with KeyboardEvents {
     KeyEvent event,
     Set<LogicalKeyboardKey> keysPressed,
   ) {
+    if (_gamepad.handleHardwareKey(event)) {
+      return KeyEventResult.handled;
+    }
+
     final key = event.logicalKey;
     final isDown = event is KeyDownEvent;
     final isUp = event is KeyUpEvent;
@@ -1106,6 +1131,246 @@ class HmcGame extends FlameGame with KeyboardEvents {
       return 3;
     }
     return null;
+  }
+
+  // --- Physical Gamepad Handling (8BitDo Zero & Standard Controllers) ---
+
+  void _clearGamepadDirections() {
+    _gpLeft = false;
+    _gpRight = false;
+    _gpUp = false;
+    _gpDown = false;
+  }
+
+  void handleGamepadAction(HmcGamepadAction action, {required bool isDown}) {
+    if (isDown && !gamepadActiveNotifier.value) {
+      gamepadActiveNotifier.value = true;
+    }
+
+    // Release events: stop held movement & work button
+    if (!isDown) {
+      switch (action) {
+        case HmcGamepadAction.dpadLeft:
+          _gpLeft = false;
+          break;
+        case HmcGamepadAction.dpadRight:
+          _gpRight = false;
+          break;
+        case HmcGamepadAction.dpadUp:
+          _gpUp = false;
+          break;
+        case HmcGamepadAction.dpadDown:
+          _gpDown = false;
+          break;
+        case HmcGamepadAction.workConfirm:
+          _touchWorkHeld = false;
+          break;
+        default:
+          break;
+      }
+      return;
+    }
+
+    // Title Menu
+    if (phase == GamePhase.titleMenu) {
+      if (action == HmcGamepadAction.dpadLeft ||
+          action == HmcGamepadAction.dpadRight ||
+          action == HmcGamepadAction.selectMode) {
+        setShiftMode(
+          shiftMode == ShiftMode.quick3Min
+              ? ShiftMode.full10Min
+              : ShiftMode.quick3Min,
+        );
+      } else if (action == HmcGamepadAction.workConfirm ||
+          action == HmcGamepadAction.startPause) {
+        startNewGame();
+      }
+      return;
+    }
+
+    // Pause Menu (0: Fortsätt, 1: Starta om, 2: Musik, 3: Ljud, 4: Startskärm)
+    if (phase == GamePhase.paused) {
+      const pauseItemCount = 5;
+      if (action == HmcGamepadAction.dpadUp) {
+        menuFocusNotifier.value =
+            (menuFocusNotifier.value - 1 + pauseItemCount) % pauseItemCount;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.dpadDown) {
+        menuFocusNotifier.value =
+            (menuFocusNotifier.value + 1) % pauseItemCount;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.interactBack ||
+          action == HmcGamepadAction.startPause) {
+        setPaused(false);
+      } else if (action == HmcGamepadAction.workConfirm) {
+        switch (menuFocusNotifier.value) {
+          case 0:
+            setPaused(false);
+            break;
+          case 1:
+            startNewGame();
+            break;
+          case 2:
+            toggleMusic();
+            break;
+          case 3:
+            toggleSfx();
+            break;
+          case 4:
+            returnToTitle();
+            break;
+        }
+      }
+      return;
+    }
+
+    // Game Over Menu (0: Spela igen, 1: Startskärm)
+    if (phase == GamePhase.gameOver) {
+      if (action == HmcGamepadAction.dpadLeft ||
+          action == HmcGamepadAction.dpadRight ||
+          action == HmcGamepadAction.dpadUp ||
+          action == HmcGamepadAction.dpadDown) {
+        menuFocusNotifier.value = menuFocusNotifier.value == 0 ? 1 : 0;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.interactBack) {
+        returnToTitle();
+      } else if (action == HmcGamepadAction.workConfirm ||
+          action == HmcGamepadAction.startPause) {
+        if (menuFocusNotifier.value == 0) {
+          startNewGame();
+        } else {
+          returnToTitle();
+        }
+      }
+      return;
+    }
+
+    // Playing: Support Telephone Dialog (3 options)
+    if (phoneDialogOpen && activePhoneCall != null) {
+      final count = activePhoneCall!.options.length;
+      if (count == 0) return;
+      if (action == HmcGamepadAction.dpadUp) {
+        menuFocusNotifier.value = (menuFocusNotifier.value - 1 + count) % count;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.dpadDown) {
+        menuFocusNotifier.value = (menuFocusNotifier.value + 1) % count;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.workConfirm) {
+        final idx = menuFocusNotifier.value.clamp(0, count - 1);
+        selectSupportAnswer(activePhoneCall!.options[idx].id);
+      }
+      return;
+    }
+
+    // Playing: Leverantörsportal (2x2 grid of 4 look-alike names)
+    if (portalOpen) {
+      final item = _getPortalPendingComputerItem();
+      if (action == HmcGamepadAction.interactBack) {
+        closePortal();
+        return;
+      }
+      if (item == null || item.portalOptions.isEmpty) return;
+      final count = item.portalOptions.length;
+      final cur = menuFocusNotifier.value.clamp(0, count - 1);
+      if (action == HmcGamepadAction.dpadLeft ||
+          action == HmcGamepadAction.dpadRight) {
+        menuFocusNotifier.value = (cur ^ 1).clamp(0, count - 1);
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.dpadUp ||
+          action == HmcGamepadAction.dpadDown) {
+        menuFocusNotifier.value = (cur ^ 2).clamp(0, count - 1);
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.workConfirm) {
+        selectPortalOption(item.portalOptions[cur]);
+      }
+      return;
+    }
+
+    // Playing: Mellanlager Shelf Overlay
+    if (shelfOpen) {
+      if (action == HmcGamepadAction.interactBack) {
+        closeShelfStorage();
+        return;
+      }
+      final shelfItems = items
+          .where((it) => it.locationKind == DeviceLocationKind.shelf)
+          .toList();
+      if (shelfItems.isEmpty) {
+        if (action == HmcGamepadAction.workConfirm) {
+          closeShelfStorage();
+        }
+        return;
+      }
+      final count = shelfItems.length;
+      if (action == HmcGamepadAction.dpadUp) {
+        menuFocusNotifier.value = (menuFocusNotifier.value - 1 + count) % count;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.dpadDown) {
+        menuFocusNotifier.value = (menuFocusNotifier.value + 1) % count;
+        _sound.playButtonClick();
+      } else if (action == HmcGamepadAction.workConfirm) {
+        final idx = menuFocusNotifier.value.clamp(0, count - 1);
+        takeItemFromShelf(shelfItems[idx].id);
+      }
+      return;
+    }
+
+    // Playing: Active Break
+    if (activeBreak != null) {
+      if (action == HmcGamepadAction.startPause) {
+        setPaused(true);
+      } else if (action == HmcGamepadAction.workConfirm &&
+          breakElapsedReal >= 0.6) {
+        skipActiveBreak();
+      }
+      return;
+    }
+
+    // Normal Workshop Gameplay
+    switch (action) {
+      case HmcGamepadAction.dpadLeft:
+        _gpLeft = true;
+        cancelTapMove();
+        autoWorkStation = null;
+        break;
+      case HmcGamepadAction.dpadRight:
+        _gpRight = true;
+        cancelTapMove();
+        autoWorkStation = null;
+        break;
+      case HmcGamepadAction.dpadUp:
+        _gpUp = true;
+        cancelTapMove();
+        autoWorkStation = null;
+        break;
+      case HmcGamepadAction.dpadDown:
+        _gpDown = true;
+        cancelTapMove();
+        autoWorkStation = null;
+        break;
+      case HmcGamepadAction.workConfirm:
+        setTouchWorkHeld(true);
+        break;
+      case HmcGamepadAction.interactBack:
+        triggerInteract();
+        break;
+      case HmcGamepadAction.emergencyStop:
+        requestEmergencyStopAction();
+        break;
+      case HmcGamepadAction.drinkCoffee:
+        requestCoffeeAction();
+        break;
+      case HmcGamepadAction.answerPhone:
+        if (phoneRinging) {
+          answerSupportPhone();
+        }
+        break;
+      case HmcGamepadAction.startPause:
+        setPaused(true);
+        break;
+      case HmcGamepadAction.selectMode:
+        break;
+    }
   }
 
   // --- Portal, Shelf, Phone, Break Public Actions ---
@@ -1239,6 +1504,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
     portalErrorTimer = 0;
     shelfOpen = false;
     phoneDialogOpen = true;
+    menuFocusNotifier.value = 0;
     _keysHeld.clear();
     _spaceHeld = false;
     _touchWorkHeld = false;
@@ -1634,6 +1900,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
   void _triggerGameOver(GameOverReason reason) {
     phase = GamePhase.gameOver;
+    _clearGamepadDirections();
+    menuFocusNotifier.value = 0;
     gameOverReason = reason;
     _keysHeld.clear();
     _virtualMoveX = 0;
@@ -1717,6 +1985,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
   void _openShelfStorage() {
     shelfOpen = true;
+    menuFocusNotifier.value = 0;
     _keysHeld.clear();
     _spaceHeld = false;
     _touchWorkHeld = false;
@@ -2528,19 +2797,23 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
     double ix = _virtualMoveX;
     double iy = _virtualMoveY;
-    if (_keysHeld.contains(LogicalKeyboardKey.keyA) ||
+    if (_gpLeft ||
+        _keysHeld.contains(LogicalKeyboardKey.keyA) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowLeft)) {
       ix -= 1;
     }
-    if (_keysHeld.contains(LogicalKeyboardKey.keyD) ||
+    if (_gpRight ||
+        _keysHeld.contains(LogicalKeyboardKey.keyD) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowRight)) {
       ix += 1;
     }
-    if (_keysHeld.contains(LogicalKeyboardKey.keyW) ||
+    if (_gpUp ||
+        _keysHeld.contains(LogicalKeyboardKey.keyW) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowUp)) {
       iy -= 1;
     }
-    if (_keysHeld.contains(LogicalKeyboardKey.keyS) ||
+    if (_gpDown ||
+        _keysHeld.contains(LogicalKeyboardKey.keyS) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowDown)) {
       iy += 1;
     }
@@ -2847,6 +3120,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
   void _openPortalTerminal() {
     portalOpen = true;
+    menuFocusNotifier.value = 0;
     portalWrongChoice = null;
     portalErrorTimer = 0;
     _keysHeld.clear();

@@ -77,3 +77,7 @@ _Avoid_: Tap-to-move, auto-play
 **Turbo-tap**:
 Upprepade snabba tryck på en aktiv arbetsstation för att tillfälligt öka arbetstempot under pågående auto-arbete.
 _Avoid_: Button-mashing, spam-click
+
+**Handkontroll**:
+Fysisk Bluetooth- eller USB-spelkontroll (exempelvis 8BitDo Zero) som styr både teknikern på spelplanen och alla menyer och dialoger utan skärmtryck.
+_Avoid_: Dosa, joystick, pad

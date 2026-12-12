@@ -49,7 +49,8 @@ const double breakClockMultiplier = 4.5;
 const double playerRadius = 15.0;
 const double playerSpeed = 248.0;
 const double pickupRange = 96.0;
-const double beltSpeedMultiplier = 0.25; // 75% slower conveyor speed & spawn rate
+const double beltSpeedMultiplier = 0.125; // 12.5% of original conveyor speed & spawn rate
+const double emptyBeltMaxWaitSeconds = 3.0; // Max wait when belt is completely empty
 
 const double rekondDuration = 1.9;
 const double packingDuration = 2.1;
@@ -2379,7 +2380,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
     player.animState = PlayerAnimState.idle;
     player.scaleX = 0.92;
     player.scaleY = 1.1;
-    spawnTimer = max(spawnTimer, 1.8);
+    spawnTimer = max(spawnTimer, 1.8 / beltSpeedMultiplier);
 
     _sound.playBreakEnd();
     energy = 100.0;
@@ -2455,6 +2456,9 @@ class HmcGame extends FlameGame with KeyboardEvents {
     if (!beltPaused) {
       beltScroll = (beltScroll + dt * 52 * beltSpeedMultiplier) % 32;
       _advanceBeltItems();
+      if (_getBeltItems().isEmpty && spawnTimer > emptyBeltMaxWaitSeconds) {
+        spawnTimer = emptyBeltMaxWaitSeconds;
+      }
       spawnTimer -= dt;
 
       if (spawnTimer <= 0) {

@@ -136,8 +136,9 @@ void main() {
     game.requestEmergencyStopAction();
     expect(game.tapMoveTarget, const Offset(357, 244));
 
-    // Conveyor belt runs 75% slower (0.25x speed = 4x spawn interval)
-    expect(beltSpeedMultiplier, 0.25);
-    expect(game.spawnTimer, closeTo(9.6, 0.01));
+    // Conveyor belt runs at 0.125x speed (8x spawn interval) with empty-belt safeguard
+    expect(beltSpeedMultiplier, 0.125);
+    expect(emptyBeltMaxWaitSeconds, 3.0);
+    expect(game.spawnTimer, closeTo(19.2, 0.01));
   });
 }

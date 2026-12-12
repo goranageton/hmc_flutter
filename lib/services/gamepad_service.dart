@@ -26,7 +26,7 @@ typedef GamepadActionCallback = void Function(
 );
 
 /// Listens to physical gamepads across Android, Windows and Web via Flame's
-/// `gamepads` package (`NormalizedGamepadEvent` + raw `KEYCODE_BUTTON_1..12`
+/// `gamepads` package (`NormalizedGamepadEvent` + full raw Android axis/key
 /// fallback), plus a global Flutter `HardwareKeyboard` handler so controllers
 /// work immediately on menus (and in 8BitDo Zero Keyboard Mode on Android).
 class GamepadService {
@@ -41,14 +41,17 @@ class GamepadService {
   final GamepadActionCallback onAction;
   final bool enableMobileKeyboardMode;
 
+  /// Briefly displays the latest physical controller signal (e.g.
+  /// `D-PAD HÖGER · AXIS_HAT_X=1.0`) for 4 seconds to make troubleshooting easy.
+  final ValueNotifier<String?> lastSignalNotifier = ValueNotifier<String?>(null);
+
   StreamSubscription<NormalizedGamepadEvent>? _normSub;
   StreamSubscription<GamepadEvent>? _rawSub;
+  Timer? _signalClearTimer;
   bool _hwListenerAttached = false;
   final Map<HmcGamepadAction, bool> _pressed = {};
-  final Map<HmcGamepadAction, int> _lastEdgeMs = {};
 
-  static const double _axisThreshold = 0.5;
-  static const int _dedupeWindowMs = 45;
+  static const double _axisThreshold = 0.4;
 
   void start() {
     if (!_hwListenerAttached) {
@@ -86,12 +89,48 @@ class GamepadService {
       } catch (_) {}
       _hwListenerAttached = false;
     }
+    _signalClearTimer?.cancel();
+    _signalClearTimer = null;
     _normSub?.cancel();
     _normSub = null;
     _rawSub?.cancel();
     _rawSub = null;
     _pressed.clear();
-    _lastEdgeMs.clear();
+  }
+
+  void _reportSignal(String label) {
+    lastSignalNotifier.value = label;
+    _signalClearTimer?.cancel();
+    _signalClearTimer = Timer(const Duration(seconds: 4), () {
+      lastSignalNotifier.value = null;
+    });
+  }
+
+  static String _actionLabel(HmcGamepadAction action) {
+    switch (action) {
+      case HmcGamepadAction.dpadUp:
+        return 'UPP';
+      case HmcGamepadAction.dpadDown:
+        return 'NER';
+      case HmcGamepadAction.dpadLeft:
+        return 'VÄNSTER';
+      case HmcGamepadAction.dpadRight:
+        return 'HÖGER';
+      case HmcGamepadAction.workConfirm:
+        return 'A (ARBETA)';
+      case HmcGamepadAction.interactBack:
+        return 'B (PLOCKA)';
+      case HmcGamepadAction.answerPhone:
+        return 'X (TELEFON)';
+      case HmcGamepadAction.emergencyStop:
+        return 'L (NÖDSTOPP)';
+      case HmcGamepadAction.drinkCoffee:
+        return 'R (KAFFE)';
+      case HmcGamepadAction.startPause:
+        return 'START';
+      case HmcGamepadAction.selectMode:
+        return 'SELECT';
+    }
   }
 
   void _onNormalizedEvent(NormalizedGamepadEvent event) {
@@ -99,28 +138,102 @@ class GamepadService {
     if (btn != null) {
       final action = mapNormalizedButton(btn);
       if (action != null) {
-        _emitEdge(action, event.value >= 0.5);
+        final down = event.value >= 0.5;
+        if (down) {
+          _reportSignal('${_actionLabel(action)} · ${event.rawEvent.key}');
+        }
+        _emitEdge(action, down);
       }
       return;
     }
 
     final axis = event.axis;
-    if (axis == GamepadAxis.leftStickX) {
-      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _axisThreshold);
-    } else if (axis == GamepadAxis.leftStickY) {
+    if (axis == GamepadAxis.leftStickX || axis == GamepadAxis.rightStickX) {
+      final left = event.value <= -_axisThreshold;
+      final right = event.value >= _axisThreshold;
+      if (left) {
+        _reportSignal(
+          'VÄNSTER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
+        );
+      } else if (right) {
+        _reportSignal(
+          'HÖGER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
+        );
+      }
+      _emitEdge(HmcGamepadAction.dpadLeft, left);
+      _emitEdge(HmcGamepadAction.dpadRight, right);
+    } else if (axis == GamepadAxis.leftStickY ||
+        axis == GamepadAxis.rightStickY) {
       // Normalized stick Y: +1.0 = up, -1.0 = down
-      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_axisThreshold);
+      final up = event.value >= _axisThreshold;
+      final down = event.value <= -_axisThreshold;
+      if (up) {
+        _reportSignal(
+          'UPP · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
+        );
+      } else if (down) {
+        _reportSignal(
+          'NER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
+        );
+      }
+      _emitEdge(HmcGamepadAction.dpadUp, up);
+      _emitEdge(HmcGamepadAction.dpadDown, down);
     }
   }
 
-  /// Fallback for older 8BitDo Zero / generic Android D-input controllers that
-  /// report numeric `KEYCODE_BUTTON_1..12` instead of `KEYCODE_BUTTON_A/B/X/Y`.
+  /// Direct raw Android fallback for axes (`AXIS_HAT_X/Y`, `AXIS_X/Y`,
+  /// `AXIS_Z/RZ`) and keys (`KEYCODE_DPAD_*`, `KEYCODE_BUTTON_1..12`, plus
+  /// `KEYCODE_C..O` when `gamepads_android` captures an 8BitDo Zero in
+  /// Keyboard Mode before Flutter's `HardwareKeyboard`).
   void _onRawEvent(GamepadEvent event) {
-    final action = mapRawAndroidKey(event.key);
+    final key = event.key;
+
+    // Raw horizontal axes
+    if (key == 'AXIS_HAT_X' ||
+        key == 'AXIS_X' ||
+        key == 'AXIS_Z' ||
+        key == 'AXIS_RX') {
+      final left = event.value <= -_axisThreshold;
+      final right = event.value >= _axisThreshold;
+      if (left) {
+        _reportSignal('VÄNSTER · $key=${event.value.toStringAsFixed(1)}');
+      } else if (right) {
+        _reportSignal('HÖGER · $key=${event.value.toStringAsFixed(1)}');
+      }
+      _emitEdge(HmcGamepadAction.dpadLeft, left);
+      _emitEdge(HmcGamepadAction.dpadRight, right);
+      return;
+    }
+
+    // Raw vertical axes (gamepads_android inverts Y so +1.0 = up, -1.0 = down)
+    if (key == 'AXIS_HAT_Y' ||
+        key == 'AXIS_Y' ||
+        key == 'AXIS_RZ' ||
+        key == 'AXIS_RY') {
+      final up = event.value >= _axisThreshold;
+      final down = event.value <= -_axisThreshold;
+      if (up) {
+        _reportSignal('UPP · $key=${event.value.toStringAsFixed(1)}');
+      } else if (down) {
+        _reportSignal('NER · $key=${event.value.toStringAsFixed(1)}');
+      }
+      _emitEdge(HmcGamepadAction.dpadUp, up);
+      _emitEdge(HmcGamepadAction.dpadDown, down);
+      return;
+    }
+
+    final action = mapRawAndroidKey(
+      key,
+      includeMobileKeyboardMode: enableMobileKeyboardMode,
+    );
     if (action != null) {
-      _emitEdge(action, event.value >= 0.5);
+      final down = event.value >= 0.5;
+      if (down) {
+        _reportSignal('${_actionLabel(action)} · $key');
+      }
+      _emitEdge(action, down);
+    } else if (event.value.abs() >= 0.5) {
+      _reportSignal('OKÄND · $key=${event.value.toStringAsFixed(1)}');
     }
   }
 
@@ -143,8 +256,19 @@ class GamepadService {
       event.logicalKey,
       includeMobileKeyboardMode: enableMobileKeyboardMode,
     );
-    if (action == null) return false;
+    if (action == null) {
+      if (enableMobileKeyboardMode && event is KeyDownEvent) {
+        final label = event.logicalKey.keyLabel.isNotEmpty
+            ? event.logicalKey.keyLabel
+            : event.logicalKey.debugName ?? 'key';
+        _reportSignal('OKÄND KEY · $label');
+      }
+      return false;
+    }
     if (event is KeyDownEvent) {
+      _reportSignal(
+        '${_actionLabel(action)} · ${event.logicalKey.debugName ?? event.logicalKey.keyLabel}',
+      );
       _emitEdge(action, true);
       return true;
     }
@@ -158,20 +282,23 @@ class GamepadService {
   void _emitEdge(HmcGamepadAction action, bool isDown) {
     final wasDown = _pressed[action] ?? false;
     if (wasDown == isDown) return;
-
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final lastMs = _lastEdgeMs[action] ?? 0;
-    if (nowMs - lastMs < _dedupeWindowMs) {
-      return;
-    }
-
     _pressed[action] = isDown;
-    _lastEdgeMs[action] = nowMs;
     onAction(action, isDown);
   }
 
-  static HmcGamepadAction? mapRawAndroidKey(String key) {
+  static HmcGamepadAction? mapRawAndroidKey(
+    String key, {
+    bool includeMobileKeyboardMode = false,
+  }) {
     switch (key) {
+      case 'KEYCODE_DPAD_UP':
+        return HmcGamepadAction.dpadUp;
+      case 'KEYCODE_DPAD_DOWN':
+        return HmcGamepadAction.dpadDown;
+      case 'KEYCODE_DPAD_LEFT':
+        return HmcGamepadAction.dpadLeft;
+      case 'KEYCODE_DPAD_RIGHT':
+        return HmcGamepadAction.dpadRight;
       case 'KEYCODE_BUTTON_1':
         return HmcGamepadAction.workConfirm;
       case 'KEYCODE_BUTTON_2':
@@ -191,9 +318,37 @@ class GamepadService {
       case 'KEYCODE_BUTTON_10':
       case 'KEYCODE_BUTTON_12':
         return HmcGamepadAction.startPause;
-      default:
-        return null;
     }
+
+    if (includeMobileKeyboardMode) {
+      switch (key) {
+        case 'KEYCODE_C':
+          return HmcGamepadAction.dpadUp;
+        case 'KEYCODE_D':
+          return HmcGamepadAction.dpadDown;
+        case 'KEYCODE_E':
+          return HmcGamepadAction.dpadLeft;
+        case 'KEYCODE_F':
+          return HmcGamepadAction.dpadRight;
+        case 'KEYCODE_G':
+          return HmcGamepadAction.workConfirm;
+        case 'KEYCODE_J':
+          return HmcGamepadAction.interactBack;
+        case 'KEYCODE_H':
+        case 'KEYCODE_I':
+          return HmcGamepadAction.answerPhone;
+        case 'KEYCODE_K':
+          return HmcGamepadAction.emergencyStop;
+        case 'KEYCODE_M':
+          return HmcGamepadAction.drinkCoffee;
+        case 'KEYCODE_N':
+          return HmcGamepadAction.selectMode;
+        case 'KEYCODE_O':
+          return HmcGamepadAction.startPause;
+      }
+    }
+
+    return null;
   }
 
   static HmcGamepadAction? mapNormalizedButton(GamepadButton button) {
@@ -273,7 +428,7 @@ class GamepadService {
     }
 
     if (includeMobileKeyboardMode) {
-      // Standard Android D-pad / Select / Back keys
+      // Standard Android D-pad / Select keys
       if (key == LogicalKeyboardKey.arrowUp) return HmcGamepadAction.dpadUp;
       if (key == LogicalKeyboardKey.arrowDown) return HmcGamepadAction.dpadDown;
       if (key == LogicalKeyboardKey.arrowLeft) return HmcGamepadAction.dpadLeft;
@@ -282,7 +437,7 @@ class GamepadService {
       }
       if (key == LogicalKeyboardKey.select) return HmcGamepadAction.workConfirm;
 
-      // 8BitDo Zero / Zero 2 Keyboard Mode (Start + R):
+      // 8BitDo Zero / Zero 2 Keyboard Mode (Start + R / Start + B on Zero 1):
       // D-pad: c/d/e/f, A: g, B: j, X: h, Y: i, L: k, R: m, Select: n, Start: o
       if (key == LogicalKeyboardKey.keyC) return HmcGamepadAction.dpadUp;
       if (key == LogicalKeyboardKey.keyD) return HmcGamepadAction.dpadDown;

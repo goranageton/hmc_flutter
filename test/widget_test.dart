@@ -172,6 +172,17 @@ void main() {
       HmcGamepadAction.startPause,
     );
     expect(
+      GamepadService.mapRawAndroidKey('KEYCODE_DPAD_RIGHT'),
+      HmcGamepadAction.dpadRight,
+    );
+    expect(
+      GamepadService.mapRawAndroidKey(
+        'KEYCODE_C',
+        includeMobileKeyboardMode: true,
+      ),
+      HmcGamepadAction.dpadUp,
+    );
+    expect(
       GamepadService.mapLogicalGamepadKey(
         LogicalKeyboardKey.keyC,
         includeMobileKeyboardMode: true,

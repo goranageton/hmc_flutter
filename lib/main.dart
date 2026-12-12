@@ -291,6 +291,53 @@ class _HmcGameScreenState extends State<HmcGameScreen> {
               );
             },
           ),
+
+          // Subtle physical gamepad signal indicator (auto-fades after 4s)
+          ValueListenableBuilder<String?>(
+            valueListenable: _game.gamepadSignalNotifier,
+            builder: (context, signal, _) {
+              if (signal == null) return const SizedBox.shrink();
+              return Positioned(
+                left: 10,
+                bottom: 8,
+                child: IgnorePointer(
+                  child: SafeArea(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC071529),
+                        border: Border.all(color: const Color(0x9938BDF8)),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.sports_esports_rounded,
+                            size: 13,
+                            color: Color(0xFF7DD3FC),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            signal,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              fontSize: 10,
+                              color: Color(0xFFE0F2FE),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );

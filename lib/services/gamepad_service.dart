@@ -1,11 +1,13 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:gamepads/gamepads.dart';
 
-/// Platform-independent HMC actions produced by a physical gamepad (e.g. 8BitDo Zero).
+/// Platform-independent HMC actions produced by a physical gamepad
+/// (8BitDo Zero, Xbox, PlayStation, Switch Pro, generic USB/BT pads).
 enum HmcGamepadAction {
   dpadUp,
   dpadDown,
@@ -14,8 +16,8 @@ enum HmcGamepadAction {
   workConfirm, // A
   interactBack, // B
   answerPhone, // X
-  emergencyStop, // L
-  drinkCoffee, // R
+  emergencyStop, // L / L2
+  drinkCoffee, // R / R2
   startPause, // Start
   selectMode, // Select / Back
 }
@@ -25,6 +27,8 @@ typedef GamepadActionCallback = void Function(
   bool isDown,
 );
 
+typedef GamepadAnalogCallback = void Function(double dx, double dy);
+
 /// Listens to physical gamepads across Android, Windows and Web via Flame's
 /// `gamepads` package (`NormalizedGamepadEvent` + full raw Android axis/key
 /// fallback), plus a global Flutter `HardwareKeyboard` handler so controllers
@@ -32,6 +36,7 @@ typedef GamepadActionCallback = void Function(
 class GamepadService {
   GamepadService({
     required this.onAction,
+    this.onAnalogMove,
     bool? enableMobileKeyboardMode,
   }) : enableMobileKeyboardMode = enableMobileKeyboardMode ??
             (!kIsWeb &&
@@ -39,6 +44,7 @@ class GamepadService {
                     defaultTargetPlatform == TargetPlatform.iOS));
 
   final GamepadActionCallback onAction;
+  final GamepadAnalogCallback? onAnalogMove;
   final bool enableMobileKeyboardMode;
 
   StreamSubscription<NormalizedGamepadEvent>? _normSub;
@@ -46,7 +52,12 @@ class GamepadService {
   bool _hwListenerAttached = false;
   final Map<HmcGamepadAction, bool> _pressed = {};
 
-  static const double _axisThreshold = 0.4;
+  double _rawStickX = 0.0;
+  double _rawStickY = 0.0;
+
+  static const double analogDeadzone = 0.2;
+  static const double _menuAxisThreshold = 0.55;
+  static const double _triggerThreshold = 0.5;
 
   void start() {
     if (!_hwListenerAttached) {
@@ -89,6 +100,33 @@ class GamepadService {
     _rawSub?.cancel();
     _rawSub = null;
     _pressed.clear();
+    _rawStickX = 0.0;
+    _rawStickY = 0.0;
+  }
+
+  /// Applies a radial [analogDeadzone] (`0.2`) and smoothly rescales the
+  /// remaining range to `0.0..1.0`. Expects screen coordinates (`+y = down`).
+  static (double, double) applyDeadzone(double x, double y) {
+    final mag = sqrt(x * x + y * y);
+    if (mag < analogDeadzone) return (0.0, 0.0);
+    final scaledMag =
+        ((mag - analogDeadzone) / (1.0 - analogDeadzone)).clamp(0.0, 1.0);
+    return ((x / mag) * scaledMag, (y / mag) * scaledMag);
+  }
+
+  void _updateAnalogStick({double? x, double? y}) {
+    if (x != null) _rawStickX = x.clamp(-1.0, 1.0);
+    if (y != null) _rawStickY = y.clamp(-1.0, 1.0);
+
+    // Normalized stick Y is +1 = up, -1 = down; game world Y is -1 = up, +1 = down.
+    final (dx, dy) = applyDeadzone(_rawStickX, -_rawStickY);
+    onAnalogMove?.call(dx, dy);
+
+    // Also emit stepped menu directions when stick is pushed clearly past 0.55.
+    _emitEdge(HmcGamepadAction.dpadLeft, _rawStickX <= -_menuAxisThreshold);
+    _emitEdge(HmcGamepadAction.dpadRight, _rawStickX >= _menuAxisThreshold);
+    _emitEdge(HmcGamepadAction.dpadUp, _rawStickY >= _menuAxisThreshold);
+    _emitEdge(HmcGamepadAction.dpadDown, _rawStickY <= -_menuAxisThreshold);
   }
 
   void _onNormalizedEvent(NormalizedGamepadEvent event) {
@@ -102,39 +140,60 @@ class GamepadService {
     }
 
     final axis = event.axis;
-    if (axis == GamepadAxis.leftStickX || axis == GamepadAxis.rightStickX) {
-      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _axisThreshold);
-    } else if (axis == GamepadAxis.leftStickY ||
-        axis == GamepadAxis.rightStickY) {
-      // Normalized stick Y: +1.0 = up, -1.0 = down
-      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_axisThreshold);
+    if (axis == GamepadAxis.leftStickX) {
+      _updateAnalogStick(x: event.value);
+    } else if (axis == GamepadAxis.leftStickY) {
+      _updateAnalogStick(y: event.value);
+    } else if (axis == GamepadAxis.leftTrigger) {
+      _emitEdge(
+        HmcGamepadAction.emergencyStop,
+        event.value >= _triggerThreshold,
+      );
+    } else if (axis == GamepadAxis.rightTrigger) {
+      _emitEdge(
+        HmcGamepadAction.drinkCoffee,
+        event.value >= _triggerThreshold,
+      );
     }
   }
 
   /// Direct raw Android fallback for axes (`AXIS_HAT_X/Y`, `AXIS_X/Y`,
-  /// `AXIS_Z/RZ`) and keys (`KEYCODE_DPAD_*`, `KEYCODE_BUTTON_1..12`, plus
+  /// triggers) and keys (`KEYCODE_DPAD_*`, `KEYCODE_BUTTON_1..12`, plus
   /// `KEYCODE_C..O` when `gamepads_android` captures an 8BitDo Zero in
   /// Keyboard Mode before Flutter's `HardwareKeyboard`).
   void _onRawEvent(GamepadEvent event) {
     final key = event.key;
 
-    if (key == 'AXIS_HAT_X' ||
-        key == 'AXIS_X' ||
-        key == 'AXIS_Z' ||
-        key == 'AXIS_RX') {
-      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _axisThreshold);
+    if (key == 'AXIS_HAT_X') {
+      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_menuAxisThreshold);
+      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _menuAxisThreshold);
       return;
     }
-
-    if (key == 'AXIS_HAT_Y' ||
-        key == 'AXIS_Y' ||
-        key == 'AXIS_RZ' ||
-        key == 'AXIS_RY') {
-      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _axisThreshold);
-      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_axisThreshold);
+    if (key == 'AXIS_HAT_Y') {
+      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _menuAxisThreshold);
+      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_menuAxisThreshold);
+      return;
+    }
+    if (key == 'AXIS_X') {
+      _updateAnalogStick(x: event.value);
+      return;
+    }
+    if (key == 'AXIS_Y') {
+      _updateAnalogStick(y: event.value);
+      return;
+    }
+    if (key == 'AXIS_LTRIGGER' || key == 'AXIS_BRAKE') {
+      _emitEdge(
+        HmcGamepadAction.emergencyStop,
+        event.value >= _triggerThreshold,
+      );
+      return;
+    }
+    if (key == 'AXIS_RTRIGGER' || key == 'AXIS_GAS' || key == 'AXIS_THROTTLE') {
+      _emitEdge(
+        HmcGamepadAction.drinkCoffee,
+        event.value >= _triggerThreshold,
+      );
       return;
     }
 

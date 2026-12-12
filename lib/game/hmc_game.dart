@@ -156,6 +156,7 @@ class HmcGame extends FlameGame with KeyboardEvents {
   final SoundService _sound = SoundService.instance;
   late final GamepadService _gamepad = GamepadService(
     onAction: (action, isDown) => handleGamepadAction(action, isDown: isDown),
+    onAnalogMove: handleGamepadAnalogMove,
   );
 
   final ValueNotifier<HudSnapshot> hudNotifier =
@@ -221,6 +222,8 @@ class HmcGame extends FlameGame with KeyboardEvents {
   bool _gpRight = false;
   bool _gpUp = false;
   bool _gpDown = false;
+  double _gpAnalogX = 0;
+  double _gpAnalogY = 0;
   bool _spaceHeld = false;
   bool _touchWorkHeld = false;
   bool _spaceJustPressed = false;
@@ -1140,6 +1143,20 @@ class HmcGame extends FlameGame with KeyboardEvents {
     _gpRight = false;
     _gpUp = false;
     _gpDown = false;
+    _gpAnalogX = 0;
+    _gpAnalogY = 0;
+  }
+
+  void handleGamepadAnalogMove(double dx, double dy) {
+    _gpAnalogX = dx.clamp(-1.0, 1.0);
+    _gpAnalogY = dy.clamp(-1.0, 1.0);
+    if (_gpAnalogX.abs() > 0.05 || _gpAnalogY.abs() > 0.05) {
+      if (!gamepadActiveNotifier.value) {
+        gamepadActiveNotifier.value = true;
+      }
+      cancelTapMove();
+      autoWorkStation = null;
+    }
   }
 
   void handleGamepadAction(HmcGamepadAction action, {required bool isDown}) {
@@ -2797,23 +2814,28 @@ class HmcGame extends FlameGame with KeyboardEvents {
 
     double ix = _virtualMoveX;
     double iy = _virtualMoveY;
-    if (_gpLeft ||
-        _keysHeld.contains(LogicalKeyboardKey.keyA) ||
+    if (_gpAnalogX != 0 || _gpAnalogY != 0) {
+      ix += _gpAnalogX;
+      iy += _gpAnalogY;
+    } else {
+      if (_gpLeft) ix -= 1;
+      if (_gpRight) ix += 1;
+      if (_gpUp) iy -= 1;
+      if (_gpDown) iy += 1;
+    }
+    if (_keysHeld.contains(LogicalKeyboardKey.keyA) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowLeft)) {
       ix -= 1;
     }
-    if (_gpRight ||
-        _keysHeld.contains(LogicalKeyboardKey.keyD) ||
+    if (_keysHeld.contains(LogicalKeyboardKey.keyD) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowRight)) {
       ix += 1;
     }
-    if (_gpUp ||
-        _keysHeld.contains(LogicalKeyboardKey.keyW) ||
+    if (_keysHeld.contains(LogicalKeyboardKey.keyW) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowUp)) {
       iy -= 1;
     }
-    if (_gpDown ||
-        _keysHeld.contains(LogicalKeyboardKey.keyS) ||
+    if (_keysHeld.contains(LogicalKeyboardKey.keyS) ||
         _keysHeld.contains(LogicalKeyboardKey.arrowDown)) {
       iy += 1;
     }

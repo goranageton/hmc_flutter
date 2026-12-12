@@ -228,5 +228,13 @@ void main() {
     expect(game.menuFocusNotifier.value, 1);
     game.handleGamepadAction(HmcGamepadAction.interactBack, isDown: true);
     expect(game.phase, GamePhase.playing);
+
+    // Analog stick deadzone (0.2) filters drift and rescales smoothly
+    expect(GamepadService.applyDeadzone(0.1, -0.1), (0.0, 0.0));
+    final (ax, ay) = GamepadService.applyDeadzone(0.6, 0.0);
+    expect(ax, closeTo(0.5, 0.01));
+    expect(ay, closeTo(0.0, 0.01));
+    game.handleGamepadAnalogMove(ax, ay);
+    expect(game.tapMoveTarget, isNull);
   });
 }

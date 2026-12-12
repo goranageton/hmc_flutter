@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gamepads/gamepads.dart';
 import 'package:hmc_flutter/game/hmc_game.dart';
@@ -160,6 +161,36 @@ void main() {
     expect(
       GamepadService.mapNormalizedButton(GamepadButton.rightBumper),
       HmcGamepadAction.drinkCoffee,
+    );
+    // Raw Android Zero 1 fallback (KEYCODE_BUTTON_1..10) & Android Keyboard Mode (Start + R)
+    expect(
+      GamepadService.mapRawAndroidKey('KEYCODE_BUTTON_1'),
+      HmcGamepadAction.workConfirm,
+    );
+    expect(
+      GamepadService.mapRawAndroidKey('KEYCODE_BUTTON_10'),
+      HmcGamepadAction.startPause,
+    );
+    expect(
+      GamepadService.mapLogicalGamepadKey(
+        LogicalKeyboardKey.keyC,
+        includeMobileKeyboardMode: true,
+      ),
+      HmcGamepadAction.dpadUp,
+    );
+    expect(
+      GamepadService.mapLogicalGamepadKey(
+        LogicalKeyboardKey.keyO,
+        includeMobileKeyboardMode: true,
+      ),
+      HmcGamepadAction.startPause,
+    );
+    expect(
+      GamepadService.mapLogicalGamepadKey(
+        LogicalKeyboardKey.keyC,
+        includeMobileKeyboardMode: false,
+      ),
+      isNull,
     );
 
     final game = HmcGame();

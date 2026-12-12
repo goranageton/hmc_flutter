@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:gamepads/gamepads.dart';
 
 /// Platform-independent HMC actions produced by a physical gamepad (e.g. 8BitDo Zero).
@@ -24,14 +26,24 @@ typedef GamepadActionCallback = void Function(
 );
 
 /// Listens to physical gamepads across Android, Windows and Web via Flame's
-/// `gamepads` package (`NormalizedGamepadEvent`), plus Android `HardwareKeyboard`
-/// fallback with duplicate-event suppression.
+/// `gamepads` package (`NormalizedGamepadEvent` + raw `KEYCODE_BUTTON_1..12`
+/// fallback), plus a global Flutter `HardwareKeyboard` handler so controllers
+/// work immediately on menus (and in 8BitDo Zero Keyboard Mode on Android).
 class GamepadService {
-  GamepadService({required this.onAction});
+  GamepadService({
+    required this.onAction,
+    bool? enableMobileKeyboardMode,
+  }) : enableMobileKeyboardMode = enableMobileKeyboardMode ??
+            (!kIsWeb &&
+                (defaultTargetPlatform == TargetPlatform.android ||
+                    defaultTargetPlatform == TargetPlatform.iOS));
 
   final GamepadActionCallback onAction;
+  final bool enableMobileKeyboardMode;
 
-  StreamSubscription<NormalizedGamepadEvent>? _sub;
+  StreamSubscription<NormalizedGamepadEvent>? _normSub;
+  StreamSubscription<GamepadEvent>? _rawSub;
+  bool _hwListenerAttached = false;
   final Map<HmcGamepadAction, bool> _pressed = {};
   final Map<HmcGamepadAction, int> _lastEdgeMs = {};
 
@@ -39,20 +51,45 @@ class GamepadService {
   static const int _dedupeWindowMs = 45;
 
   void start() {
-    if (_sub != null) return;
-    try {
-      _sub = Gamepads.normalizedEvents.listen(
-        _onNormalizedEvent,
-        onError: (_) {},
-      );
-    } catch (_) {
-      // Safe no-op in headless widget tests or platforms without native channel.
+    if (!_hwListenerAttached) {
+      try {
+        HardwareKeyboard.instance.addHandler(handleHardwareKey);
+        _hwListenerAttached = true;
+      } catch (_) {}
+    }
+
+    if (_normSub == null) {
+      try {
+        _normSub = Gamepads.normalizedEvents.listen(
+          _onNormalizedEvent,
+          onError: (_) {},
+        );
+      } catch (_) {
+        // Safe no-op in headless widget tests or platforms without native channel.
+      }
+    }
+
+    if (_rawSub == null) {
+      try {
+        _rawSub = Gamepads.events.listen(
+          _onRawEvent,
+          onError: (_) {},
+        );
+      } catch (_) {}
     }
   }
 
   void dispose() {
-    _sub?.cancel();
-    _sub = null;
+    if (_hwListenerAttached) {
+      try {
+        HardwareKeyboard.instance.removeHandler(handleHardwareKey);
+      } catch (_) {}
+      _hwListenerAttached = false;
+    }
+    _normSub?.cancel();
+    _normSub = null;
+    _rawSub?.cancel();
+    _rawSub = null;
     _pressed.clear();
     _lastEdgeMs.clear();
   }
@@ -78,10 +115,34 @@ class GamepadService {
     }
   }
 
-  /// Fallback for Android controllers that surface face/shoulder/start buttons
-  /// via Flutter's `HardwareKeyboard`. Returns true if handled.
+  /// Fallback for older 8BitDo Zero / generic Android D-input controllers that
+  /// report numeric `KEYCODE_BUTTON_1..12` instead of `KEYCODE_BUTTON_A/B/X/Y`.
+  void _onRawEvent(GamepadEvent event) {
+    final action = mapRawAndroidKey(event.key);
+    if (action != null) {
+      _emitEdge(action, event.value >= 0.5);
+    }
+  }
+
+  bool _isTypingInTextField() {
+    try {
+      final focus = FocusManager.instance.primaryFocus;
+      final widget = focus?.context?.widget;
+      return widget is EditableText;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Global `HardwareKeyboard` handler for Android controllers (works even on
+  /// Title/Pause overlays when the Flame canvas does not hold focus).
   bool handleHardwareKey(KeyEvent event) {
-    final action = mapLogicalGamepadKey(event.logicalKey);
+    if (_isTypingInTextField()) return false;
+
+    final action = mapLogicalGamepadKey(
+      event.logicalKey,
+      includeMobileKeyboardMode: enableMobileKeyboardMode,
+    );
     if (action == null) return false;
     if (event is KeyDownEvent) {
       _emitEdge(action, true);
@@ -107,6 +168,32 @@ class GamepadService {
     _pressed[action] = isDown;
     _lastEdgeMs[action] = nowMs;
     onAction(action, isDown);
+  }
+
+  static HmcGamepadAction? mapRawAndroidKey(String key) {
+    switch (key) {
+      case 'KEYCODE_BUTTON_1':
+        return HmcGamepadAction.workConfirm;
+      case 'KEYCODE_BUTTON_2':
+        return HmcGamepadAction.interactBack;
+      case 'KEYCODE_BUTTON_3':
+      case 'KEYCODE_BUTTON_4':
+        return HmcGamepadAction.answerPhone;
+      case 'KEYCODE_BUTTON_5':
+      case 'KEYCODE_BUTTON_7':
+        return HmcGamepadAction.emergencyStop;
+      case 'KEYCODE_BUTTON_6':
+      case 'KEYCODE_BUTTON_8':
+        return HmcGamepadAction.drinkCoffee;
+      case 'KEYCODE_BUTTON_9':
+      case 'KEYCODE_BUTTON_11':
+        return HmcGamepadAction.selectMode;
+      case 'KEYCODE_BUTTON_10':
+      case 'KEYCODE_BUTTON_12':
+        return HmcGamepadAction.startPause;
+      default:
+        return null;
+    }
   }
 
   static HmcGamepadAction? mapNormalizedButton(GamepadButton button) {
@@ -144,31 +231,74 @@ class GamepadService {
     }
   }
 
-  static HmcGamepadAction? mapLogicalGamepadKey(LogicalKeyboardKey key) {
-    if (key == LogicalKeyboardKey.gameButtonA) {
+  static HmcGamepadAction? mapLogicalGamepadKey(
+    LogicalKeyboardKey key, {
+    bool includeMobileKeyboardMode = false,
+  }) {
+    if (key == LogicalKeyboardKey.gameButtonA ||
+        key == LogicalKeyboardKey.gameButton1) {
       return HmcGamepadAction.workConfirm;
     }
-    if (key == LogicalKeyboardKey.gameButtonB) {
+    if (key == LogicalKeyboardKey.gameButtonB ||
+        key == LogicalKeyboardKey.gameButton2) {
       return HmcGamepadAction.interactBack;
     }
     if (key == LogicalKeyboardKey.gameButtonX ||
-        key == LogicalKeyboardKey.gameButtonY) {
+        key == LogicalKeyboardKey.gameButtonY ||
+        key == LogicalKeyboardKey.gameButton3 ||
+        key == LogicalKeyboardKey.gameButton4) {
       return HmcGamepadAction.answerPhone;
     }
     if (key == LogicalKeyboardKey.gameButtonLeft1 ||
-        key == LogicalKeyboardKey.gameButtonLeft2) {
+        key == LogicalKeyboardKey.gameButtonLeft2 ||
+        key == LogicalKeyboardKey.gameButton5 ||
+        key == LogicalKeyboardKey.gameButton7) {
       return HmcGamepadAction.emergencyStop;
     }
     if (key == LogicalKeyboardKey.gameButtonRight1 ||
-        key == LogicalKeyboardKey.gameButtonRight2) {
+        key == LogicalKeyboardKey.gameButtonRight2 ||
+        key == LogicalKeyboardKey.gameButton6 ||
+        key == LogicalKeyboardKey.gameButton8) {
       return HmcGamepadAction.drinkCoffee;
     }
-    if (key == LogicalKeyboardKey.gameButtonStart) {
+    if (key == LogicalKeyboardKey.gameButtonStart ||
+        key == LogicalKeyboardKey.gameButton10 ||
+        key == LogicalKeyboardKey.gameButton12) {
       return HmcGamepadAction.startPause;
     }
-    if (key == LogicalKeyboardKey.gameButtonSelect) {
+    if (key == LogicalKeyboardKey.gameButtonSelect ||
+        key == LogicalKeyboardKey.gameButton9 ||
+        key == LogicalKeyboardKey.gameButton11) {
       return HmcGamepadAction.selectMode;
     }
+
+    if (includeMobileKeyboardMode) {
+      // Standard Android D-pad / Select / Back keys
+      if (key == LogicalKeyboardKey.arrowUp) return HmcGamepadAction.dpadUp;
+      if (key == LogicalKeyboardKey.arrowDown) return HmcGamepadAction.dpadDown;
+      if (key == LogicalKeyboardKey.arrowLeft) return HmcGamepadAction.dpadLeft;
+      if (key == LogicalKeyboardKey.arrowRight) {
+        return HmcGamepadAction.dpadRight;
+      }
+      if (key == LogicalKeyboardKey.select) return HmcGamepadAction.workConfirm;
+
+      // 8BitDo Zero / Zero 2 Keyboard Mode (Start + R):
+      // D-pad: c/d/e/f, A: g, B: j, X: h, Y: i, L: k, R: m, Select: n, Start: o
+      if (key == LogicalKeyboardKey.keyC) return HmcGamepadAction.dpadUp;
+      if (key == LogicalKeyboardKey.keyD) return HmcGamepadAction.dpadDown;
+      if (key == LogicalKeyboardKey.keyE) return HmcGamepadAction.dpadLeft;
+      if (key == LogicalKeyboardKey.keyF) return HmcGamepadAction.dpadRight;
+      if (key == LogicalKeyboardKey.keyG) return HmcGamepadAction.workConfirm;
+      if (key == LogicalKeyboardKey.keyJ) return HmcGamepadAction.interactBack;
+      if (key == LogicalKeyboardKey.keyH || key == LogicalKeyboardKey.keyI) {
+        return HmcGamepadAction.answerPhone;
+      }
+      if (key == LogicalKeyboardKey.keyK) return HmcGamepadAction.emergencyStop;
+      if (key == LogicalKeyboardKey.keyM) return HmcGamepadAction.drinkCoffee;
+      if (key == LogicalKeyboardKey.keyN) return HmcGamepadAction.selectMode;
+      if (key == LogicalKeyboardKey.keyO) return HmcGamepadAction.startPause;
+    }
+
     return null;
   }
 }

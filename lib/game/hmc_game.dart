@@ -166,8 +166,6 @@ class HmcGame extends FlameGame with KeyboardEvents {
   final ValueNotifier<bool> musicEnabledNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> gamepadActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> menuFocusNotifier = ValueNotifier<int>(0);
-  ValueNotifier<String?> get gamepadSignalNotifier =>
-      _gamepad.lastSignalNotifier;
 
   // Loaded HD Images & Generated 16-bit Technician Sprites
   ui.Image? workshopBgImg;

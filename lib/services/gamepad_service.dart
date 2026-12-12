@@ -41,13 +41,8 @@ class GamepadService {
   final GamepadActionCallback onAction;
   final bool enableMobileKeyboardMode;
 
-  /// Briefly displays the latest physical controller signal (e.g.
-  /// `D-PAD HÖGER · AXIS_HAT_X=1.0`) for 4 seconds to make troubleshooting easy.
-  final ValueNotifier<String?> lastSignalNotifier = ValueNotifier<String?>(null);
-
   StreamSubscription<NormalizedGamepadEvent>? _normSub;
   StreamSubscription<GamepadEvent>? _rawSub;
-  Timer? _signalClearTimer;
   bool _hwListenerAttached = false;
   final Map<HmcGamepadAction, bool> _pressed = {};
 
@@ -89,8 +84,6 @@ class GamepadService {
       } catch (_) {}
       _hwListenerAttached = false;
     }
-    _signalClearTimer?.cancel();
-    _signalClearTimer = null;
     _normSub?.cancel();
     _normSub = null;
     _rawSub?.cancel();
@@ -98,86 +91,25 @@ class GamepadService {
     _pressed.clear();
   }
 
-  void _reportSignal(String label) {
-    lastSignalNotifier.value = label;
-    _signalClearTimer?.cancel();
-    _signalClearTimer = Timer(const Duration(seconds: 4), () {
-      lastSignalNotifier.value = null;
-    });
-  }
-
-  static String _actionLabel(HmcGamepadAction action) {
-    switch (action) {
-      case HmcGamepadAction.dpadUp:
-        return 'UPP';
-      case HmcGamepadAction.dpadDown:
-        return 'NER';
-      case HmcGamepadAction.dpadLeft:
-        return 'VÄNSTER';
-      case HmcGamepadAction.dpadRight:
-        return 'HÖGER';
-      case HmcGamepadAction.workConfirm:
-        return 'A (ARBETA)';
-      case HmcGamepadAction.interactBack:
-        return 'B (PLOCKA)';
-      case HmcGamepadAction.answerPhone:
-        return 'X (TELEFON)';
-      case HmcGamepadAction.emergencyStop:
-        return 'L (NÖDSTOPP)';
-      case HmcGamepadAction.drinkCoffee:
-        return 'R (KAFFE)';
-      case HmcGamepadAction.startPause:
-        return 'START';
-      case HmcGamepadAction.selectMode:
-        return 'SELECT';
-    }
-  }
-
   void _onNormalizedEvent(NormalizedGamepadEvent event) {
     final btn = event.button;
     if (btn != null) {
       final action = mapNormalizedButton(btn);
       if (action != null) {
-        final down = event.value >= 0.5;
-        if (down) {
-          _reportSignal('${_actionLabel(action)} · ${event.rawEvent.key}');
-        }
-        _emitEdge(action, down);
+        _emitEdge(action, event.value >= 0.5);
       }
       return;
     }
 
     final axis = event.axis;
     if (axis == GamepadAxis.leftStickX || axis == GamepadAxis.rightStickX) {
-      final left = event.value <= -_axisThreshold;
-      final right = event.value >= _axisThreshold;
-      if (left) {
-        _reportSignal(
-          'VÄNSTER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
-        );
-      } else if (right) {
-        _reportSignal(
-          'HÖGER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
-        );
-      }
-      _emitEdge(HmcGamepadAction.dpadLeft, left);
-      _emitEdge(HmcGamepadAction.dpadRight, right);
+      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_axisThreshold);
+      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _axisThreshold);
     } else if (axis == GamepadAxis.leftStickY ||
         axis == GamepadAxis.rightStickY) {
       // Normalized stick Y: +1.0 = up, -1.0 = down
-      final up = event.value >= _axisThreshold;
-      final down = event.value <= -_axisThreshold;
-      if (up) {
-        _reportSignal(
-          'UPP · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
-        );
-      } else if (down) {
-        _reportSignal(
-          'NER · ${event.rawEvent.key}=${event.value.toStringAsFixed(1)}',
-        );
-      }
-      _emitEdge(HmcGamepadAction.dpadUp, up);
-      _emitEdge(HmcGamepadAction.dpadDown, down);
+      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _axisThreshold);
+      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_axisThreshold);
     }
   }
 
@@ -188,37 +120,21 @@ class GamepadService {
   void _onRawEvent(GamepadEvent event) {
     final key = event.key;
 
-    // Raw horizontal axes
     if (key == 'AXIS_HAT_X' ||
         key == 'AXIS_X' ||
         key == 'AXIS_Z' ||
         key == 'AXIS_RX') {
-      final left = event.value <= -_axisThreshold;
-      final right = event.value >= _axisThreshold;
-      if (left) {
-        _reportSignal('VÄNSTER · $key=${event.value.toStringAsFixed(1)}');
-      } else if (right) {
-        _reportSignal('HÖGER · $key=${event.value.toStringAsFixed(1)}');
-      }
-      _emitEdge(HmcGamepadAction.dpadLeft, left);
-      _emitEdge(HmcGamepadAction.dpadRight, right);
+      _emitEdge(HmcGamepadAction.dpadLeft, event.value <= -_axisThreshold);
+      _emitEdge(HmcGamepadAction.dpadRight, event.value >= _axisThreshold);
       return;
     }
 
-    // Raw vertical axes (gamepads_android inverts Y so +1.0 = up, -1.0 = down)
     if (key == 'AXIS_HAT_Y' ||
         key == 'AXIS_Y' ||
         key == 'AXIS_RZ' ||
         key == 'AXIS_RY') {
-      final up = event.value >= _axisThreshold;
-      final down = event.value <= -_axisThreshold;
-      if (up) {
-        _reportSignal('UPP · $key=${event.value.toStringAsFixed(1)}');
-      } else if (down) {
-        _reportSignal('NER · $key=${event.value.toStringAsFixed(1)}');
-      }
-      _emitEdge(HmcGamepadAction.dpadUp, up);
-      _emitEdge(HmcGamepadAction.dpadDown, down);
+      _emitEdge(HmcGamepadAction.dpadUp, event.value >= _axisThreshold);
+      _emitEdge(HmcGamepadAction.dpadDown, event.value <= -_axisThreshold);
       return;
     }
 
@@ -227,13 +143,7 @@ class GamepadService {
       includeMobileKeyboardMode: enableMobileKeyboardMode,
     );
     if (action != null) {
-      final down = event.value >= 0.5;
-      if (down) {
-        _reportSignal('${_actionLabel(action)} · $key');
-      }
-      _emitEdge(action, down);
-    } else if (event.value.abs() >= 0.5) {
-      _reportSignal('OKÄND · $key=${event.value.toStringAsFixed(1)}');
+      _emitEdge(action, event.value >= 0.5);
     }
   }
 
@@ -256,19 +166,8 @@ class GamepadService {
       event.logicalKey,
       includeMobileKeyboardMode: enableMobileKeyboardMode,
     );
-    if (action == null) {
-      if (enableMobileKeyboardMode && event is KeyDownEvent) {
-        final label = event.logicalKey.keyLabel.isNotEmpty
-            ? event.logicalKey.keyLabel
-            : event.logicalKey.debugName ?? 'key';
-        _reportSignal('OKÄND KEY · $label');
-      }
-      return false;
-    }
+    if (action == null) return false;
     if (event is KeyDownEvent) {
-      _reportSignal(
-        '${_actionLabel(action)} · ${event.logicalKey.debugName ?? event.logicalKey.keyLabel}',
-      );
       _emitEdge(action, true);
       return true;
     }

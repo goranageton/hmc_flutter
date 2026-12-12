@@ -49,7 +49,7 @@ const double breakClockMultiplier = 4.5;
 const double playerRadius = 15.0;
 const double playerSpeed = 248.0;
 const double pickupRange = 96.0;
-const double beltSpeedMultiplier = 0.125; // 12.5% of original conveyor speed & spawn rate
+const double beltSpeedMultiplier = 0.1625; // +30% over 0.125x (16.25% of original speed)
 const double emptyBeltMaxWaitSeconds = 3.0; // Max wait when belt is completely empty
 
 const double rekondDuration = 1.9;
